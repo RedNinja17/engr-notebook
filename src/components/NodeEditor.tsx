@@ -21,7 +21,6 @@ interface NodeEditorProps {
     handleUpdatePart: (partId: string, field: keyof Part, value: string | number) => void;
     handleDeletePart: (partId: string) => void;
 
-    editingSketchId: string | null;
     setEditingSketchId: (id: string | null) => void;
 
     isSketchOpen: boolean;
@@ -38,7 +37,6 @@ export function NodeEditor({
     handleAddPart,
     handleUpdatePart,
     handleDeletePart,
-    editingSketchId,
     setEditingSketchId,
     isSketchOpen,
     setIsSketchOpen,
@@ -195,7 +193,17 @@ export function NodeEditor({
                     )}
                 </div>
             </div>
-
+            {isSketchOpen && (
+                <Sketchpad
+                    title={selectedNode.data.title}
+                    initialStrokes={initialStrokes}
+                    onSave={saveSketchToNode}
+                    onClose={() => {
+                        setIsSketchOpen(false);
+                        setEditingSketchId(null);
+                    }}
+                />
+            )}
         </div>
     );
 }
