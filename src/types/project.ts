@@ -30,11 +30,18 @@ export interface CADPart {
     animations?: AnimationRule[];
 }
 
-export interface SketchStroke {
-    points: [number, number][];
-    color: string;
-    size: number;
-}
+export type SketchStroke =
+    | {
+        tool: 'pen';
+        points: [number, number][];
+        color: string;
+        size: number;
+    }
+    | {
+        tool: 'eraser';
+        points: [number, number][];
+        size: number;
+    };
 
 export type NodeMedia =
     | {

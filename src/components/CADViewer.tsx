@@ -231,7 +231,6 @@ export const CADViewer: React.FC<CADViewerProps> = ({ nodeId, fileUrl }) => {
         assemblyCenterRef.current = assemblyCenter;
         maxDimensionRef.current = maxDimension;
 
-        // Compute true world center for each mesh to base explosion vectors on
         group.children.forEach((child) => {
           if (!(child instanceof THREE.Mesh)) return;
           const box = new THREE.Box3().setFromObject(child);
@@ -302,7 +301,6 @@ export const CADViewer: React.FC<CADViewerProps> = ({ nodeId, fileUrl }) => {
       const meshWorldCenter = meshCentersRef.current.get(child);
       if (!meshWorldCenter) return;
 
-      // Calculate distance from assembly center to give tightly packed parts (like fins) proportional spacing
       const distFromCenter = meshWorldCenter.distanceTo(assemblyCenter);
       const distanceFactor = Math.max(distFromCenter / (maxDim * 0.25), 0.4);
 
@@ -313,7 +311,6 @@ export const CADViewer: React.FC<CADViewerProps> = ({ nodeId, fileUrl }) => {
         dir.normalize();
       }
 
-      // Multiply by distanceFactor so inner stacked components scale outward cleanly without overlapping
       const offset = dir.multiplyScalar(value * (maxDim * 0.6) * distanceFactor);
       child.position.copy(offset);
     });

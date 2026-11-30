@@ -18,29 +18,18 @@ const nodeTypes = {
 };
 
 import type {
-  ProjectFile,
+  //ProjectFile,
   EngineeringNodeData,
   EngineeringNode,
   Part,
   SketchStroke,
-  CADPart
+  //CADPart
 } from './types/project';
-import calculatePrintCost from './utils/printCost';
+import { getPrintCost, calculateTotalBOMCost } from './utils/projectCost';
 import useProject from './hooks/useProject';
 import { Sketchpad } from './components/Sketchpad';
-
-
-function getPrintCost(cadAsset: CADPart | undefined): number {
-  if (!cadAsset) return 0;
-
-  return calculatePrintCost(
-    cadAsset.calculatedVolumeCM3,
-    cadAsset.filamentDensity,
-    cadAsset.infillPercent,
-    cadAsset.waste,
-    cadAsset.pricePerGram
-  );
-}
+import { validateProjectFile } from './utils/projectValidation';
+import useProjectFiles from './hooks/useProjectFiles';
 
 export default function App() {
   const {
@@ -53,8 +42,10 @@ export default function App() {
     onEdgesChange,
     loadProject,
   } = useProject();
+  const { saveProject, loadProjectFile } = useProjectFiles();
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [editingSketchId, setEditingSketchId] = useState<string | null>(null);
   const [isSketchOpen, setIsSketchOpen] = useState(false);
 
   const onConnect = useCallback((params: Connection) => {
@@ -84,6 +75,13 @@ export default function App() {
   };
 
   const selectedNode = nodes.find(n => n.id === selectedNodeId);
+
+  const editingSketch = selectedNode?.data.media.find(
+    media => media.id === editingSketchId
+  );
+
+  const initialStrokes =
+    editingSketch?.type === 'sketch' ? editingSketch.strokes : [];
 
   const handleCreateNode = () => {
     const newId = `node-${Date.now()}`;
@@ -175,8 +173,13 @@ export default function App() {
       if (!firstExample?.project) throw new Error('No example projects are listed in the manifest.');
       const projectResponse = await fetch(firstExample.project);
       if (!projectResponse.ok) throw new Error('Could not load the example project file.');
-      const exampleProject = await projectResponse.json() as ProjectFile;
-      loadProject(exampleProject);
+      const exampleProject: unknown = await projectResponse.json();
+      const result = validateProjectFile(exampleProject);
+      if (!result.success) {
+        console.error('Invalid example project:', result.error.issues);
+        throw new Error('The example project contains invalid data.');
+      }
+      loadProject(result.data);
       setSelectedNodeId(null);
     } catch (err) {
       console.error('Example project load failed:', err);
@@ -186,57 +189,53 @@ export default function App() {
 
   // --- SAVE & LOAD PROJECT (.JSON) ---
   const handleSaveProject = () => {
-    const fullProject: ProjectFile = {
-      ...project,
-      lastModified: new Date().toISOString(),
-      nodes: nodes,
-      edges: edges,
-    };
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(fullProject, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute("href", dataStr);
-    downloadAnchor.setAttribute("download", `${project.projectName.toLowerCase().replace(/\s+/g, '_')}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    saveProject(project, nodes, edges);
   };
 
   const handleLoadProject = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileReader = new FileReader();
-    if (e.target.files && e.target.files[0]) {
-      fileReader.readAsText(e.target.files[0], "UTF-8");
-      fileReader.onload = (event) => {
-        try {
-          const parsed = JSON.parse(event.target?.result as string) as ProjectFile;
-          loadProject(parsed);
-          setSelectedNodeId(null);
-        } catch (err) {
-          alert("Invalid project JSON file.");
-        }
-      };
-    }
+    const file = e.target.files?.[0];
+
+    if (!file) return;
+
+    loadProjectFile(file, (loadedProject) => {
+      loadProject(loadedProject);
+      setSelectedNodeId(null);
+    });
+
+    e.target.value = '';
   };
 
   const saveSketchToNode = (strokes: SketchStroke[]) => {
     if (!selectedNode) return;
 
-    const mediaItem = {
-      id: 'sketch-' + Date.now(),
-      type: 'sketch' as const,
-      strokes,
-      caption: 'Quick mechanical sketch',
-    };
-
     const currentMedia = selectedNode.data.media || [];
-    updateSelectedNodeData({ media: [...currentMedia, mediaItem] });
+
+    if (editingSketchId) {
+      updateSelectedNodeData({
+        media: currentMedia.map(item =>
+          item.id === editingSketchId && item.type === 'sketch'
+            ? { ...item, strokes }
+            : item
+        ),
+      });
+    } else {
+      const mediaItem = {
+        id: 'sketch-' + Date.now(),
+        type: 'sketch' as const,
+        strokes,
+        caption: 'Quick mechanical sketch',
+      };
+
+      updateSelectedNodeData({
+        media: [...currentMedia, mediaItem],
+      });
+    }
+
+    setEditingSketchId(null);
     setIsSketchOpen(false);
   };
 
-  const totalBOMCost = nodes.reduce((sum, node) => {
-    const partsSum = (node.data.parts || []).reduce((pSum, part) => pSum + (part.unitPrice * part.quantity), 0);
-    const printCost = getPrintCost(node.data.cadAsset);
-    return sum + partsSum + printCost;
-  }, 0);
+  const totalBOMCost = calculateTotalBOMCost(nodes);
 
   return (
     <div className="flex flex-row w-full h-full bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative">
@@ -412,11 +411,27 @@ export default function App() {
               {/* Quick Sketch Tool Trigger */}
               <div className="pt-2">
                 <button
-                  onClick={() => setIsSketchOpen(true)}
+                  onClick={() => {
+                    setEditingSketchId(null);
+                    setIsSketchOpen(true);
+                  }}
                   className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-cyan-300 font-medium transition-colors cursor-pointer border border-zinc-700"
                 >
                   <Edit3 className="w-4 h-4" /> Open Quick Sketchpad ({selectedNode.data.media?.length || 0})
                 </button>
+                {selectedNode.data.media
+                  .filter(media => media.type === 'sketch')
+                  .map(sketch => (
+                    <button
+                      key={sketch.id}
+                      onClick={() => {
+                        setEditingSketchId(sketch.id);
+                        setIsSketchOpen(true);
+                      }}
+                    >
+                      {sketch.caption || 'Untitled Sketch'}
+                    </button>
+                  ))}
               </div>
 
               {/* Node Parts / Components Section */}
@@ -517,8 +532,12 @@ export default function App() {
         {isSketchOpen && selectedNode && (
           <Sketchpad
             title={selectedNode.data.title}
+            initialStrokes={initialStrokes}
             onSave={saveSketchToNode}
-            onClose={() => setIsSketchOpen(false)}
+            onClose={() => {
+              setIsSketchOpen(false);
+              setEditingSketchId(null);
+            }}
           />
         )}
       </div>
